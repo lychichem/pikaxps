@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QHBoxLayout,
@@ -284,20 +284,25 @@ class MainWindow(QMainWindow):
         m_tools = self.menuBar().addMenu(t("&Tools", "도구(&T)", "工具(&T)"))
         self._add_action(m_tools, t("Batch Fit (same model, many files)…", "배치 피팅 (여러 파일 동일 모델)…", "批量拟合（多个文件使用相同模型）…"), self.batch_fit)
         m_appearance = m_tools.addMenu(t("Appearance", "화면 테마", "外观"))
-        from .theme import current_theme
+        from .theme import theme_preference
         self._theme_actions: dict[str, QAction] = {}
         self._theme_action_group = QActionGroup(self)
         self._theme_action_group.setExclusive(True)
         for mode, label in (
+            ("system", t("System", "시스템 설정", "跟随系统")),
             ("light", t("Light", "밝게", "浅色")),
             ("dark", t("Dark", "어둡게", "深色")),
         ):
             action = self._add_action(
                 m_appearance, label, lambda _=False, value=mode: self._set_theme(value))
             action.setCheckable(True)
-            action.setChecked(current_theme() == mode)
+            action.setChecked(theme_preference() == mode)
             self._theme_action_group.addAction(action)
             self._theme_actions[mode] = action
+        self._system_theme_timer = QTimer(self)
+        self._system_theme_timer.setInterval(2000)
+        self._system_theme_timer.timeout.connect(self._sync_system_theme)
+        self._system_theme_timer.start()
 
         m_help = self.menuBar().addMenu(t("&Help", "도움말(&H)", "帮助(&H)"))
         self._add_action(m_help, t("Recommended fitting workflow", "권장 Fitting 절차", "推荐的拟合流程"), lambda: self._show_help("workflow"))
@@ -325,16 +330,33 @@ class MainWindow(QMainWindow):
     def _set_theme(self, mode: str) -> None:
         from PySide6.QtWidgets import QApplication
 
-        from .theme import apply_theme, set_theme
+        from .theme import apply_theme, current_theme, set_theme, theme_preference
 
         set_theme(mode)
         app = QApplication.instance()
         if app is None:
             raise RuntimeError("Cannot change theme without an active application.")
-        apply_theme(app, mode)
-        self.plot.set_theme(mode)
+        effective = current_theme()
+        apply_theme(app, effective)
+        self.plot.set_theme(effective)
         for name, action in self._theme_actions.items():
-            action.setChecked(name == mode)
+            action.setChecked(name == theme_preference())
+
+    def _sync_system_theme(self) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        from .theme import apply_theme, current_theme, theme_preference
+
+        if theme_preference() != "system":
+            return
+        app = QApplication.instance()
+        if app is None:
+            raise RuntimeError("Cannot follow the system theme without an active application.")
+        effective = current_theme()
+        if app.property("xpsfitTheme") == effective:
+            return
+        apply_theme(app, effective)
+        self.plot.set_theme(effective)
 
     def _set_language(self, code: str) -> None:
         from PySide6.QtWidgets import QMessageBox

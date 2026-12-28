@@ -1,6 +1,8 @@
 """Application themes: shared palettes and stylesheet."""
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import QSettings
 from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication
@@ -41,13 +43,37 @@ THEMES = {
 }
 
 
+def theme_preference() -> str:
+    value = QSettings("xpsfit", "PikaXPS").value("theme", "system")
+    return value if value in (*THEMES, "system") else "system"
+
+
+def system_theme() -> str:
+    """Return the OS application color preference, defaulting to light."""
+    if sys.platform == "win32":
+        import winreg
+
+        key_path = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path) as key:
+                for value_name in ("AppsUseLightTheme", "SystemUsesLightTheme"):
+                    try:
+                        value, _ = winreg.QueryValueEx(key, value_name)
+                    except OSError:
+                        continue
+                    return "light" if value else "dark"
+        except OSError:
+            pass
+    return "light"
+
+
 def current_theme() -> str:
-    value = QSettings("xpsfit", "PikaXPS").value("theme", "light")
-    return value if value in THEMES else "light"
+    preference = theme_preference()
+    return system_theme() if preference == "system" else preference
 
 
 def set_theme(mode: str) -> None:
-    if mode not in THEMES:
+    if mode not in (*THEMES, "system"):
         raise ValueError(f"Unknown theme: {mode}")
     QSettings("xpsfit", "PikaXPS").setValue("theme", mode)
 
@@ -148,6 +174,8 @@ QLabel[class="note"] {{
 
 def apply_theme(app: QApplication, mode: str | None = None) -> str:
     mode = mode or current_theme()
+    if mode == "system":
+        mode = system_theme()
     if mode not in THEMES:
         raise ValueError(f"Unknown theme: {mode}")
     c = THEMES[mode]
