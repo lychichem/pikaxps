@@ -84,6 +84,55 @@ def test_main_window_full_flow(qapp):
     assert len(w._region().peaks) == 3
 
 
+def test_dark_theme_can_be_toggled_and_is_persisted(qapp):
+    from PySide6.QtGui import QPalette
+
+    from xpsfit.ui import theme
+    from xpsfit.ui.main_window import MainWindow
+
+    previous = theme.theme_preference()
+    window = MainWindow()
+    try:
+        window._set_theme("dark")
+        assert theme.current_theme() == "dark"
+        assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#171b22"
+        assert window.plot.backgroundBrush().color().name() == "#1b2028"
+        assert window._theme_actions["dark"].isChecked()
+
+        window._set_theme("light")
+        assert theme.current_theme() == "light"
+        assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#f3f4f7"
+        assert window._theme_actions["light"].isChecked()
+    finally:
+        window._set_theme(previous)
+
+
+def test_system_theme_tracks_windows_preference(qapp, monkeypatch):
+    from PySide6.QtGui import QPalette
+
+    from xpsfit.ui import theme
+    from xpsfit.ui.main_window import MainWindow
+
+    previous = theme.theme_preference()
+    monkeypatch.setattr(theme, "system_theme", lambda: "dark")
+    theme.set_theme("system")
+    theme.apply_theme(qapp)
+    window = MainWindow()
+    try:
+        assert theme.current_theme() == "dark"
+        assert window._theme_actions["system"].isChecked()
+        assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#171b22"
+
+        monkeypatch.setattr(theme, "system_theme", lambda: "light")
+        window._sync_system_theme()
+        assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#f3f4f7"
+        assert window.plot.backgroundBrush().color().name() == "#ffffff"
+    finally:
+        theme.set_theme(previous)
+        theme.apply_theme(qapp)
+        window.plot.set_theme(theme.current_theme())
+
+
 def test_inline_be_shift(qapp):
     from xpsfit.ui.main_window import MainWindow
 

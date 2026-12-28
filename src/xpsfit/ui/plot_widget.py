@@ -13,8 +13,9 @@ from PySide6.QtGui import QColor
 from ..core import fitting, lineshapes
 from ..core.spectrum import Region
 from .i18n import t
+from .theme import current_theme, theme_colors
 
-pg.setConfigOptions(antialias=True, background="w", foreground="k")
+pg.setConfigOptions(antialias=True)
 
 COMPONENT_COLORS = [
     "#1f77b4", "#d62728", "#2ca02c", "#9467bd", "#ff7f0e",
@@ -29,7 +30,8 @@ class SpectrumPlot(pg.GraphicsLayoutWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setBackground("#ffffff")
+        self._theme = current_theme()
+        self.setBackground(theme_colors(self._theme)["plot_bg"])
         self.main = self.addPlot(row=0, col=0)
         self.resid = self.addPlot(row=1, col=0)
         self.ci.layout.setRowStretchFactor(0, 4)
@@ -62,7 +64,8 @@ class SpectrumPlot(pg.GraphicsLayoutWidget):
         self.envelope_item = self.main.plot([], [], pen=pg.mkPen("#000000", width=1.8))
         self.resid_item = self.resid.plot([], [], pen=pg.mkPen("#1f77b4", width=1.0),
                                           connect="finite")
-        self.resid.addItem(pg.InfiniteLine(0.0, angle=0, pen=pg.mkPen("#aaaaaa", width=0.8)))
+        self._zero_line = pg.InfiniteLine(0.0, angle=0, pen=pg.mkPen("#aaaaaa", width=0.8))
+        self.resid.addItem(self._zero_line)
 
         self.component_items: list[pg.PlotDataItem] = []
         self.fill_items: list[pg.FillBetweenItem] = []
@@ -87,6 +90,47 @@ class SpectrumPlot(pg.GraphicsLayoutWidget):
         self._region: Region | None = None
         self._updating = False
         self._highlight = -1
+        self.set_theme(self._theme)
+
+    def set_theme(self, mode: str) -> None:
+        """Update plot canvas, axes, and annotation colors immediately."""
+        c = theme_colors(mode)
+        self._theme = mode
+        pg.setConfigOptions(background=c["plot_bg"], foreground=c["plot_label"])
+        self.setBackground(c["plot_bg"])
+        axis_pen = pg.mkPen(c["plot_axis"], width=1)
+        text_pen = pg.mkPen(c["plot_label"])
+        for plot in (self.main, self.resid):
+            plot.getViewBox().setBackgroundColor(c["plot_bg"])
+            for side in ("left", "bottom"):
+                axis = plot.getAxis(side)
+                axis.setPen(axis_pen)
+                axis.setTextPen(text_pen)
+        self.main.setLabel("left", t("Intensity", "강도", "强度"), units="counts",
+                           color=c["plot_label"], **{"font-size": "12pt"})
+        self.resid.setLabel("left", t("Residual (Data−Fit)", "잔차 (Data−Fit)", "残差（数据−拟合）"),
+                            color=c["plot_label"])
+        self.resid.setLabel("bottom", t("Binding energy", "결합에너지", "结合能"), units="eV",
+                            color=c["plot_label"], **{"font-size": "12pt"})
+        self.data_item.setSymbolPen(pg.mkPen(c["plot_data"], width=0.9))
+        self.data_dim_item.setSymbolPen(pg.mkPen(c["plot_dim"], width=0.8))
+        self.bg_item.setPen(pg.mkPen(c["plot_bg_line"], width=1.2,
+                                     style=Qt.PenStyle.DashLine))
+        self.envelope_item.setPen(pg.mkPen(c["plot_envelope"], width=1.8))
+        self.resid_item.setPen(pg.mkPen("#4f9bd9" if mode == "dark" else "#1f77b4", width=1.0))
+        self._zero_line.setPen(pg.mkPen(c["plot_zero"], width=0.8))
+        for line in (self.lo_line, self.hi_line):
+            line.setPen(pg.mkPen(c["plot_range"], width=1.5))
+            line.setHoverPen(pg.mkPen(c["plot_range_hover"], width=2.5))
+        if self._region is not None:
+            self.main.setTitle(self._region.name, color=c["plot_title"], size="14pt", bold=True)
+        for guide in self.guide_items:
+            guide.setPen(pg.mkPen(c["plot_guide"], width=1.2, style=Qt.PenStyle.DashLine))
+        for i, handle in enumerate(self.handles):
+            color = COMPONENT_COLORS[i % len(COMPONENT_COLORS)]
+            handle.setPen(pg.mkPen(color, width=1.5))
+            handle.setBrush(pg.mkBrush(c["panel"]))
+        self.highlight_component(self._highlight)
 
     # ---------- public API ----------
 
@@ -110,7 +154,8 @@ class SpectrumPlot(pg.GraphicsLayoutWidget):
         show = region.background.kind != "NONE"
         self.lo_line.setVisible(show)
         self.hi_line.setVisible(show)
-        self.main.setTitle(region.name, color="#1e2a3a", size="14pt", bold=True)
+        self.main.setTitle(region.name, color=theme_colors(self._theme)["plot_title"],
+                           size="14pt", bold=True)
         self.refresh_model()
         self.zoom_to_window()
 
@@ -174,8 +219,8 @@ class SpectrumPlot(pg.GraphicsLayoutWidget):
         for be, label in guides:
             line = pg.InfiniteLine(
                 pos=be, angle=90,
-                pen=pg.mkPen("#cc6600", width=1.2, style=Qt.PenStyle.DashLine),
-                label=label, labelOpts={"position": 0.9, "color": "#cc6600",
+                pen=pg.mkPen(theme_colors(self._theme)["plot_guide"], width=1.2, style=Qt.PenStyle.DashLine),
+                label=label, labelOpts={"position": 0.9, "color": theme_colors(self._theme)["plot_guide"],
                                         "rotateAxis": (1, 0), "anchors": [(0.5, 0), (0.5, 0)]},
             )
             self.main.addItem(line)
@@ -215,7 +260,7 @@ class SpectrumPlot(pg.GraphicsLayoutWidget):
             self.main.addItem(fill)
             handle = pg.TargetItem(movable=True, size=11,
                                    pen=pg.mkPen(color, width=1.5),
-                                   brush=pg.mkBrush("#ffffff"))
+                                   brush=pg.mkBrush(theme_colors(self._theme)["panel"]))
             handle.index = i
             handle.sigPositionChangeFinished.connect(self._handle_moved)
             self.main.addItem(handle)
